@@ -1,1 +1,76 @@
 # spatialite-mobile
+
+Prebuilt [SpatiaLite](https://www.gaia-gis.it/fossil/libspatialite) binaries for iOS and Android apps, built reproducibly from pinned sources.
+
+Each [release](https://github.com/forerunner-industries/spatialite-mobile/releases) holds SpatiaLite with [GEOS](https://libgeos.org), compiled as a SQLite loadable extension:
+
+| File                             | Platform                             |
+| -------------------------------- | ------------------------------------ |
+| `mod_spatialite.xcframework.zip` | iOS arm64 device and arm64 simulator |
+| `libmod_spatialite.so`           | Android arm64-v8a                    |
+
+Releases also carry the exact upstream source archives they were built from. The release notes list the input versions, the Xcode that built the iOS framework, and a `pin.json` block with each binary's sha256.
+
+## What your app needs
+
+- **A SQLite that can load an extension.** The extension doesn't link SQLite; it calls the SQLite that loads it, through the function table SQLite hands it at init. Your app either loads the file (`sqlite3_load_extension`) or registers `sqlite3_modspatialite_init` itself. Android's built-in `android.database.sqlite` can't load extensions, so Android apps need a bundled SQLite such as [op-sqlite](https://github.com/OP-Engineering/op-sqlite) or [sqlite-android](https://github.com/requery/sqlite-android).
+- **A reasonably recent SQLite.** The extension is built against the SQLite 3.53.4 headers. A host SQLite much older than that may lack functions the extension calls.
+- **arm64.** iOS 18.0 or later; Android API 31 or later. There are no x86_64 builds, so the iOS simulator on Intel Macs and x86_64 Android emulators aren't supported.
+- **No PROJ.** SpatiaLite is built without PROJ, iconv, RTTOPO, libxml2 or FreeXL, so the functions that need them (coordinate reprojection among them) aren't available.
+
+## Using a release
+
+Download a file from its release URL:
+
+```sh
+curl -fLO https://github.com/forerunner-industries/spatialite-mobile/releases/download/<tag>/libmod_spatialite.so
+```
+
+Check it against the release with the [GitHub CLI](https://cli.github.com):
+
+```sh
+gh release verify-asset <tag> libmod_spatialite.so --repo forerunner-industries/spatialite-mobile
+```
+
+Or compare its sha256 with the `pin.json` in the release notes.
+
+- **iOS:** unzip `mod_spatialite.xcframework.zip` and add `mod_spatialite.xcframework` to your app as an embedded framework.
+- **Android:** put `libmod_spatialite.so` in your app's `jniLibs/arm64-v8a/`.
+
+Releases are immutable: once published, a release's files and tag never change.
+
+## Building locally
+
+CI publishes every release; local builds are for working on the build itself.
+
+```sh
+brew install cmake
+./build.sh ios       # writes out/mod_spatialite.xcframework.zip
+./build.sh android   # writes out/libmod_spatialite.so
+```
+
+- **iOS** needs macOS with Xcode.
+- **Android** needs `ANDROID_NDK_HOME` set to NDK 27.1.12297006 (r27b). Android Studio installs it under `~/Library/Android/sdk/ndk/27.1.12297006`.
+
+`build.sh` downloads the upstream sources into `sources/`, checks their sha256s, and runs the platform's script in `build/`. Each script checks its output before finishing: the binary must export `sqlite3_modspatialite_init` and must not carry or link its own SQLite, and the Android library must be aligned for 16 KB pages.
+
+## How a release is published
+
+The **Build and publish** workflow runs on every PR and every push to `main`:
+
+- **On a PR** that changes `build/`, `build.sh` or the workflow, it builds both platforms without publishing. Download the binaries from the run's artifacts to try them.
+- **On `main`**, it works out the version key, and if no release has that tag yet, it builds both platforms and publishes them.
+
+The version key is the SpatiaLite version plus a hash of the files under `build/`, for example `5.1.0-a1b2c3d4e5f6`. That key is the release tag.
+
+## Changing the build
+
+Every change under `build/` produces a new version key, and merging it publishes a new release. To change an input (a source version, the NDK, a deployment target), edit `build/build-inputs.json`, and update the sha256 to match the new file.
+
+A published release can't be replaced: its tag is never reused, even after the release is deleted. To fix a bad release, merge the change under `build/` that fixes it, which publishes under a new key.
+
+The runner images (`macos-26`, `ubuntu-24.04` in `.github/workflows/build.yml`) sit outside `build/`, so changing them doesn't produce a new key. Upgrading Xcode or the Linux toolchain only shows up in a release once something under `build/` changes too.
+
+## License
+
+The scripts in this repository are MIT-licensed; see [LICENSE](LICENSE). The binaries we publish are built from SpatiaLite (MPL 1.1, GPL 2.0 or later, or LGPL 2.1 or later) and GEOS (LGPL 2.1 or later), and those licenses apply to them. Each release carries the corresponding source archives.
