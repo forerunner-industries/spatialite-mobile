@@ -1,0 +1,159 @@
+name: Build and publish
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  IOS_ARTIFACT: mod_spatialite.xcframework.zip
+  ANDROID_ARTIFACT: libmod_spatialite.so
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.decide.outputs.build }}
+      publish: ${{ steps.decide.outputs.publish }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Work out the version key
+        id: version
+        run: echo "version=$(build/version-key.sh)" >> "$GITHUB_OUTPUT"
+      - name: Decide whether to build and publish
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          build=true
+          publish=false
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            changed=$(gh pr diff "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --name-only)
+            if ! grep -qE '^(build/|build\.sh$|\.github/workflows/build\.yml$)' <<< "$changed"; then
+              build=false
+            fi
+          elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            is_draft=$(gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2> /dev/null || echo missing)
+            if [[ "$is_draft" == false ]]; then
+              echo "$VERSION is already published"
+              build=false
+            else
+              publish=true
+            fi
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
+  android:
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install the Android NDK
+        run: |
+          inputs=build/build-inputs.json
+          curl -fsSL "$(jq -r .androidNdk.url "$inputs")" -o "$RUNNER_TEMP/ndk.zip"
+          echo "$(jq -r .androidNdk.sha256 "$inputs")  $RUNNER_TEMP/ndk.zip" | sha256sum -c --quiet
+          unzip -q "$RUNNER_TEMP/ndk.zip" -d "$RUNNER_TEMP/ndk"
+          echo "ANDROID_NDK_HOME=$(echo "$RUNNER_TEMP"/ndk/android-ndk-*)" >> "$GITHUB_ENV"
+      - name: Build
+        run: ./build.sh android "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: android
+          path: ${{ runner.temp }}/out/${{ env.ANDROID_ARTIFACT }}
+          if-no-files-found: error
+
+  ios:
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: macos-26
+    outputs:
+      xcode: ${{ steps.xcode.outputs.xcode }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Record the Xcode version
+        id: xcode
+        run: echo "xcode=$(xcodebuild -version | tr '\n' ' ' | sed 's/ *$//')" >> "$GITHUB_OUTPUT"
+      - name: Build
+        run: ./build.sh ios "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ios
+          path: ${{ runner.temp }}/out/${{ env.IOS_ARTIFACT }}
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, android, ios]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: publish
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      XCODE: ${{ needs.ios.outputs.xcode }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          path: ${{ runner.temp }}/built
+          merge-multiple: true
+      - name: Fetch the sources to attach
+        run: build/fetch-sources.sh "$RUNNER_TEMP/sources"
+      - name: Write the release notes
+        run: |
+          inputs=build/build-inputs.json
+          jq -n --arg version "$VERSION" \
+            --arg iosSha256 "$(sha256sum "$RUNNER_TEMP/built/$IOS_ARTIFACT" | cut -d' ' -f1)" \
+            --arg androidSha256 "$(sha256sum "$RUNNER_TEMP/built/$ANDROID_ARTIFACT" | cut -d' ' -f1)" \
+            '{$version, $iosSha256, $androidSha256}' > "$RUNNER_TEMP/pin.json"
+          {
+            echo "SpatiaLite $(jq -r .spatialiteVersion "$inputs") with GEOS, as a SQLite loadable extension. Built from commit $GITHUB_SHA."
+            echo
+            echo "- iOS: \`$IOS_ARTIFACT\`, arm64 device and arm64 simulator, iOS $(jq -r .iosDeploymentTarget "$inputs") and later, built with $XCODE"
+            echo "- Android: \`$ANDROID_ARTIFACT\`, arm64-v8a, API $(jq -r .androidApiLevel "$inputs") and later, NDK $(jq -r .androidNdk.version "$inputs")"
+            echo "- Sources: $(jq -r '[.sources[].file | "`" + . + "`"] | join(", ")' "$inputs")"
+            echo
+            echo "Pin:"
+            echo
+            echo '```json'
+            cat "$RUNNER_TEMP/pin.json"
+            echo '```'
+          } > "$RUNNER_TEMP/notes.md"
+      - name: Publish
+        run: |
+          if gh release view "$VERSION" --json isDraft --jq .isDraft 2> /dev/null | grep -qx true; then
+            gh release delete "$VERSION" --yes
+          fi
+          gh release create "$VERSION" --draft --target "$GITHUB_SHA" --title "$VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            "$RUNNER_TEMP/built/$IOS_ARTIFACT" "$RUNNER_TEMP/built/$ANDROID_ARTIFACT" "$RUNNER_TEMP"/sources/*
+          gh release edit "$VERSION" --draft=false
+          cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
