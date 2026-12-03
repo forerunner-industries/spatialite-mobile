@@ -15,7 +15,6 @@ concurrency:
 
 env:
   IOS_ARTIFACT: mod_spatialite.xcframework.zip
-  ANDROID_ARTIFACT: libmod_spatialite.so
 
 jobs:
   prepare:
@@ -25,6 +24,7 @@ jobs:
       pull-requests: read
     outputs:
       version: ${{ steps.version.outputs.version }}
+      android-abis: ${{ steps.version.outputs.android-abis }}
       build: ${{ steps.decide.outputs.build }}
       publish: ${{ steps.decide.outputs.publish }}
     steps:
@@ -33,7 +33,9 @@ jobs:
           persist-credentials: false
       - name: Work out the version key
         id: version
-        run: echo "version=$(build/version-key.sh)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "version=$(build/version-key.sh)" >> "$GITHUB_OUTPUT"
+          echo "android-abis=$(jq -c .androidAbis build/build-inputs.json)" >> "$GITHUB_OUTPUT"
       - name: Decide whether to build and publish
         id: decide
         env:
@@ -64,6 +66,11 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.build == 'true'
     runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        abi: ${{ fromJSON(needs.prepare.outputs.android-abis) }}
+    env:
+      ABI: ${{ matrix.abi }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,11 +83,11 @@ jobs:
           unzip -q "$RUNNER_TEMP/ndk.zip" -d "$RUNNER_TEMP/ndk"
           echo "ANDROID_NDK_HOME=$(echo "$RUNNER_TEMP"/ndk/android-ndk-*)" >> "$GITHUB_ENV"
       - name: Build
-        run: ./build.sh android "$RUNNER_TEMP/out"
+        run: ./build.sh android "$RUNNER_TEMP/out" "$ABI"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: android
-          path: ${{ runner.temp }}/out/${{ env.ANDROID_ARTIFACT }}
+          name: android-${{ matrix.abi }}
+          path: ${{ runner.temp }}/out/libmod_spatialite-${{ matrix.abi }}.so
           if-no-files-found: error
 
   ios:
@@ -130,15 +137,18 @@ jobs:
       - name: Write the release notes
         run: |
           inputs=build/build-inputs.json
+          android=$(for abi in $(jq -r '.androidAbis[]' "$inputs"); do
+            jq -n --arg abi "$abi" --arg sha256 "$(sha256sum "$RUNNER_TEMP/built/libmod_spatialite-$abi.so" | cut -d' ' -f1)" '{($abi): $sha256}'
+          done | jq -s add)
           jq -n --arg version "$VERSION" \
             --arg iosSha256 "$(sha256sum "$RUNNER_TEMP/built/$IOS_ARTIFACT" | cut -d' ' -f1)" \
-            --arg androidSha256 "$(sha256sum "$RUNNER_TEMP/built/$ANDROID_ARTIFACT" | cut -d' ' -f1)" \
+            --argjson androidSha256 "$android" \
             '{$version, $iosSha256, $androidSha256}' > "$RUNNER_TEMP/pin.json"
           {
             echo "SpatiaLite $(jq -r .spatialiteVersion "$inputs") with GEOS, as a SQLite loadable extension. Built from commit $GITHUB_SHA."
             echo
             echo "- iOS: \`$IOS_ARTIFACT\`, arm64 device and arm64 simulator, iOS $(jq -r .iosDeploymentTarget "$inputs") and later, built with $XCODE"
-            echo "- Android: \`$ANDROID_ARTIFACT\`, arm64-v8a, API $(jq -r .androidApiLevel "$inputs") and later, NDK $(jq -r .androidNdk.version "$inputs")"
+            echo "- Android: \`libmod_spatialite-<abi>.so\` for $(jq -r '.androidAbis | join(", ")' "$inputs"), API $(jq -r .androidApiLevel "$inputs") and later, NDK $(jq -r .androidNdk.version "$inputs")"
             echo "- Sources: $(jq -r '[.sources[].file | "`" + . + "`"] | join(", ")' "$inputs")"
             echo
             echo "Pin:"
@@ -154,6 +164,6 @@ jobs:
           fi
           gh release create "$VERSION" --draft --target "$GITHUB_SHA" --title "$VERSION" \
             --notes-file "$RUNNER_TEMP/notes.md" \
-            "$RUNNER_TEMP/built/$IOS_ARTIFACT" "$RUNNER_TEMP/built/$ANDROID_ARTIFACT" "$RUNNER_TEMP"/sources/*
+            "$RUNNER_TEMP/built/$IOS_ARTIFACT" "$RUNNER_TEMP"/built/libmod_spatialite-*.so "$RUNNER_TEMP"/sources/*
           gh release edit "$VERSION" --draft=false
           cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"

@@ -2,6 +2,12 @@
   "spatialiteVersion": "5.1.0",
   "iosDeploymentTarget": "18.0",
   "androidApiLevel": 31,
+  "androidAbis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+  ],
   "sources": {
     "spatialite": {
       "file": "libspatialite-5.1.0.tar.gz",
