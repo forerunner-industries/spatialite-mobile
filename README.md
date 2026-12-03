@@ -59,7 +59,7 @@ brew install cmake
 
 The **Build and publish** workflow runs on every PR and every push to `main`:
 
-- **On a PR** that changes `build/`, `build.sh` or the workflow, it builds both platforms without publishing. Download the binaries from the run's artifacts to try them.
+- **On a PR** that changes `build/`, `build.sh` or the workflow, it builds both platforms without publishing. Draft PRs skip the build until they're marked ready for review. Download the binaries from the run's artifacts to try them.
 - **On `main`**, it works out the version key, and if no release has that tag yet, it builds both platforms and publishes them.
 
 The version key is the SpatiaLite version plus a hash of the files under `build/`, for example `5.1.0-a1b2c3d4e5f6`. That key is the release tag.
