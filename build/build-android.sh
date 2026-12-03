@@ -1,11 +1,22 @@
 #!/usr/bin/env bash
-# Builds $2/libmod_spatialite.so (SpatiaLite + GEOS, arm64-v8a, no PROJ) from the sources fetch-sources.sh put in $1.
+# Builds $2/libmod_spatialite-$3.so (SpatiaLite + GEOS, no PROJ) for the Android ABI $3 from the sources fetch-sources.sh put in $1.
 set -euo pipefail
 
 BUILD="$(cd "$(dirname "$0")" && pwd)"
 SOURCES="$(cd "$1" && pwd)"
 mkdir -p "$2" && OUT="$(cd "$2" && pwd)"
 INPUTS="$BUILD/build-inputs.json"
+ABI="${3:?pass an ABI: $(jq -r '.androidAbis | join(", ")' "$BUILD/build-inputs.json")}"
+case "$ABI" in
+  arm64-v8a) TARGET=aarch64-linux-android HOST=aarch64-linux-android ;;
+  armeabi-v7a) TARGET=armv7a-linux-androideabi HOST=arm-linux-androideabi ;;
+  x86) TARGET=i686-linux-android HOST=i686-linux-android ;;
+  x86_64) TARGET=x86_64-linux-android HOST=x86_64-linux-android ;;
+  *)
+    echo "unknown ABI $ABI" >&2
+    exit 1
+    ;;
+esac
 API=$(jq -r .androidApiLevel "$INPUTS")
 NDK="${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME to an NDK $(jq -r .androidNdk.version "$INPUTS")}"
 TC="$NDK/toolchains/llvm/prebuilt/$(uname -s | tr '[:upper:]' '[:lower:]')-x86_64/bin"
@@ -23,7 +34,7 @@ unzip -q "$SOURCES/$(jq -r .sources.sqlite.file "$INPUTS")"
 
 cmake -S geos-* -B build-geos \
   -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
-  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM="android-$API" -DANDROID_STL=c++_static \
+  -DANDROID_ABI="$ABI" -DANDROID_PLATFORM="android-$API" -DANDROID_STL=c++_static \
   -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF \
   -DBUILD_BENCHMARKS=OFF -DBUILD_DOCUMENTATION=OFF -DBUILD_GEOSOP=OFF \
   -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_INSTALL_PREFIX="$PREFIX" > geos-config.log
@@ -40,14 +51,14 @@ echo "INPUT($PREFIX/lib/libgeos_all.a -lc++_static -lc++abi -lm -llog)" > "$PREF
 # Headers only; mod_spatialite calls SQLite through the host's sqlite3_api table.
 cp sqlite-amalgamation-*/sqlite3.h sqlite-amalgamation-*/sqlite3ext.h "$PREFIX/include/"
 # configure's link probes need a real libsqlite3; mod_spatialite itself does not link it.
-"$TC/aarch64-linux-android$API-clang" -O0 -fPIC -c sqlite-amalgamation-*/sqlite3.c -o sqlite3.o
+"$TC/$TARGET$API-clang" -O0 -fPIC -c sqlite-amalgamation-*/sqlite3.c -o sqlite3.o
 "$TC/llvm-ar" rcs "$PREFIX/lib/libsqlite3.a" sqlite3.o
 
 cd libspatialite-*
 cp ../autoconf-*/build-aux/config.sub ../autoconf-*/build-aux/config.guess .
 patch -p1 < "$BUILD/patches/android-localcharset.patch"
-./configure --host=aarch64-linux-android \
-  CC="$TC/aarch64-linux-android$API-clang" CXX="$TC/aarch64-linux-android$API-clang++" \
+./configure --host="$HOST" \
+  CC="$TC/$TARGET$API-clang" CXX="$TC/$TARGET$API-clang++" \
   AR="$TC/llvm-ar" RANLIB="$TC/llvm-ranlib" STRIP="$TC/llvm-strip" \
   CFLAGS="-O2 -fPIC -I$PREFIX/include" CPPFLAGS="-I$PREFIX/include" LDFLAGS="-L$PREFIX/lib $PAGE_FLAGS" \
   --with-geosconfig="$PREFIX/bin/geos-config" --enable-module-only \
@@ -55,7 +66,7 @@ patch -p1 < "$BUILD/patches/android-localcharset.patch"
   --disable-examples --disable-static --enable-shared > "$WORK/spatialite-config.log"
 make -j "$JOBS" > "$WORK/spatialite-build.log"
 
-SO="$OUT/libmod_spatialite.so"
+SO="$OUT/libmod_spatialite-$ABI.so"
 "$TC/llvm-strip" --strip-unneeded -o "$SO" src/.libs/mod_spatialite.so
 EXPORTS=$("$TC/llvm-nm" -D --defined-only "$SO")
 NEEDED=$("$TC/llvm-readelf" -d "$SO" | grep NEEDED)
