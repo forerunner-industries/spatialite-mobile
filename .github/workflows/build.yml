@@ -2,6 +2,7 @@ name: Build and publish
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   workflow_dispatch:
@@ -42,10 +43,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
         run: |
           build=true
           publish=false
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$PR_DRAFT" == true ]]; then
+            echo "Draft PR; marking it ready for review builds it"
+            build=false
+          elif [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             changed=$(gh pr diff "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --name-only)
             if ! grep -qE '^(build/|build\.sh$|\.github/workflows/build\.yml$)' <<< "$changed"; then
               build=false
