@@ -51,7 +51,7 @@ build_slice() {
     CFLAGS="-O2 -fPIC -I$prefix/include" CPPFLAGS="-I$prefix/include" \
     LDFLAGS="-L$prefix/lib -lc++" \
     --with-geosconfig="$prefix/bin/geos-config" --enable-module-only \
-    --disable-proj --disable-iconv --disable-freexl --disable-libxml2 --disable-minizip --disable-rttopo --disable-gcp \
+    --disable-epsg --disable-proj --disable-iconv --disable-freexl --disable-libxml2 --disable-minizip --disable-rttopo --disable-gcp \
     --disable-examples --disable-static --enable-shared > "$WORK/$name/spatialite-config.log"
   make -j "$JOBS" > "$WORK/$name/spatialite-build.log"
 

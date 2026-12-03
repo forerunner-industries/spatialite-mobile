@@ -51,7 +51,7 @@ patch -p1 < "$BUILD/patches/android-localcharset.patch"
   AR="$TC/llvm-ar" RANLIB="$TC/llvm-ranlib" STRIP="$TC/llvm-strip" \
   CFLAGS="-O2 -fPIC -I$PREFIX/include" CPPFLAGS="-I$PREFIX/include" LDFLAGS="-L$PREFIX/lib $PAGE_FLAGS" \
   --with-geosconfig="$PREFIX/bin/geos-config" --enable-module-only \
-  --disable-proj --disable-freexl --disable-libxml2 --disable-minizip --disable-rttopo --disable-gcp \
+  --disable-epsg --disable-proj --disable-freexl --disable-libxml2 --disable-minizip --disable-rttopo --disable-gcp \
   --disable-examples --disable-static --enable-shared > "$WORK/spatialite-config.log"
 make -j "$JOBS" > "$WORK/spatialite-build.log"
 
