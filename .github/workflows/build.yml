@@ -62,7 +62,8 @@ jobs:
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
 
-  android:
+  android-abi:
+    name: android (${{ matrix.abi }})
     needs: prepare
     if: needs.prepare.outputs.build == 'true'
     runs-on: ubuntu-24.04
@@ -89,6 +90,18 @@ jobs:
           name: android-${{ matrix.abi }}
           path: ${{ runner.temp }}/out/libmod_spatialite-${{ matrix.abi }}.so
           if-no-files-found: error
+
+  android:
+    needs: [prepare, android-abi]
+    if: always() && needs.prepare.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check every ABI built
+        env:
+          RESULT: ${{ needs.android-abi.result }}
+        run: |
+          echo "android-abi: $RESULT"
+          [[ "$RESULT" == success ]]
 
   ios:
     needs: prepare
