@@ -16,7 +16,8 @@ Releases also carry the exact upstream source archives they were built from. The
 - **A SQLite that can load an extension.** The extension doesn't link SQLite; it calls the SQLite that loads it, through the function table SQLite hands it at init. Your app either loads the file (`sqlite3_load_extension`) or registers `sqlite3_modspatialite_init` itself. Android's built-in `android.database.sqlite` can't load extensions, so Android apps need a bundled SQLite such as [op-sqlite](https://github.com/OP-Engineering/op-sqlite) or [sqlite-android](https://github.com/requery/sqlite-android).
 - **A reasonably recent SQLite.** The extension is built against the SQLite 3.53.4 headers. A host SQLite much older than that may lack functions the extension calls.
 - **arm64.** iOS 18.0 or later; Android API 31 or later. There are no x86_64 builds, so the iOS simulator on Intel Macs and x86_64 Android emulators aren't supported.
-- **No PROJ.** SpatiaLite is built without PROJ, iconv, RTTOPO, libxml2 or FreeXL, so the functions that need them (coordinate reprojection among them) aren't available.
+- **No PROJ.** SpatiaLite is built without PROJ, RTTOPO, libxml2 or FreeXL (and without iconv on iOS), so the functions that need them (coordinate reprojection among them) aren't available.
+- **WGS84 coordinate systems only.** The full EPSG dataset is left out, so a new database's `spatial_ref_sys` holds the 129 WGS84 definitions (4326 and the UTM zones). Creating spatial metadata with any other SRID fails.
 
 ## Using a release
 
