@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds $2/mod_spatialite.xcframework.zip (SpatiaLite + GEOS, no PROJ, no iconv) for iOS device and simulator from the sources fetch-sources.sh put in $1.
+# Builds $2/mod_spatialite.xcframework.zip (SpatiaLite + GEOS, no PROJ, no iconv) for iOS device (arm64) and simulator (arm64 and x86_64) from the sources fetch-sources.sh put in $1.
 set -euo pipefail
 
 BUILD="$(cd "$(dirname "$0")" && pwd)"
@@ -21,14 +21,14 @@ CONFIG_AUX="$(echo "$WORK"/src/autoconf-*/build-aux)"
 SQLITE_HEADERS="$(echo "$WORK"/src/sqlite-amalgamation-*)"
 
 build_slice() {
-  local name="$1" sdk="$2" target="$3"
+  local name="$1" sdk="$2" arch="$3" target="$4"
   local prefix="$WORK/$name/prefix"
   local sysroot
   sysroot="$(xcrun --sdk "$sdk" --show-sdk-path)"
   mkdir -p "$prefix/include" "$prefix/lib"
 
   cmake -S "$GEOS_SRC" -B "$WORK/$name/build-geos" -DCMAKE_SYSTEM_NAME=iOS \
-    -DCMAKE_OSX_SYSROOT="$sysroot" -DCMAKE_OSX_ARCHITECTURES=arm64 \
+    -DCMAKE_OSX_SYSROOT="$sysroot" -DCMAKE_OSX_ARCHITECTURES="$arch" \
     -DCMAKE_OSX_DEPLOYMENT_TARGET="$MIN_IOS" -DCMAKE_C_FLAGS="-target $target" -DCMAKE_CXX_FLAGS="-target $target" \
     -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF \
     -DBUILD_BENCHMARKS=OFF -DBUILD_DOCUMENTATION=OFF -DBUILD_GEOSOP=OFF \
@@ -46,7 +46,9 @@ build_slice() {
   cd "$WORK/$name/spatialite"
   cp "$CONFIG_AUX/config.sub" "$CONFIG_AUX/config.guess" .
   local cc="xcrun --sdk $sdk clang -target $target -isysroot $sysroot"
-  ./configure --host=aarch64-apple-darwin \
+  local host="$arch-apple-darwin"
+  [ "$arch" = arm64 ] && host=aarch64-apple-darwin
+  ./configure --host="$host" \
     CC="$cc" CXX="xcrun --sdk $sdk clang++ -target $target -isysroot $sysroot" \
     CFLAGS="-O2 -fPIC -I$prefix/include" CPPFLAGS="-I$prefix/include" \
     LDFLAGS="-L$prefix/lib -lc++" \
@@ -97,12 +99,20 @@ PLIST
   fi
 }
 
-build_slice device iphoneos "arm64-apple-ios$MIN_IOS" &
+build_slice device iphoneos arm64 "arm64-apple-ios$MIN_IOS" &
 device=$!
-build_slice simulator iphonesimulator "arm64-apple-ios$MIN_IOS-simulator" &
-simulator=$!
+build_slice simulator-arm64 iphonesimulator arm64 "arm64-apple-ios$MIN_IOS-simulator" &
+simulator_arm64=$!
+build_slice simulator-x86_64 iphonesimulator x86_64 "x86_64-apple-ios$MIN_IOS-simulator" &
+simulator_x86_64=$!
 wait "$device"
-wait "$simulator"
+wait "$simulator_arm64"
+wait "$simulator_x86_64"
+
+mkdir -p "$WORK/simulator"
+cp -R "$WORK/simulator-arm64/mod_spatialite.framework" "$WORK/simulator/"
+lipo -create "$WORK/simulator-arm64/mod_spatialite.framework/mod_spatialite" "$WORK/simulator-x86_64/mod_spatialite.framework/mod_spatialite" \
+  -output "$WORK/simulator/mod_spatialite.framework/mod_spatialite"
 
 xcodebuild -create-xcframework \
   -framework "$WORK/device/mod_spatialite.framework" \

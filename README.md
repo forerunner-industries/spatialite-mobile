@@ -4,13 +4,13 @@ Prebuilt [SpatiaLite](https://www.gaia-gis.it/fossil/libspatialite) binaries for
 
 Each [release](https://github.com/forerunner-industries/spatialite-mobile/releases) holds SpatiaLite with [GEOS](https://libgeos.org), compiled as a SQLite loadable extension:
 
-| File                               | Platform                             |
-| ---------------------------------- | ------------------------------------ |
-| `mod_spatialite.xcframework.zip`   | iOS arm64 device and arm64 simulator |
-| `libmod_spatialite-arm64-v8a.so`   | Android arm64-v8a                    |
-| `libmod_spatialite-armeabi-v7a.so` | Android armeabi-v7a                  |
-| `libmod_spatialite-x86.so`         | Android x86                          |
-| `libmod_spatialite-x86_64.so`      | Android x86_64                       |
+| File                               | Platform                                     |
+| ---------------------------------- | -------------------------------------------- |
+| `mod_spatialite.xcframework.zip`   | iOS arm64 device, arm64 and x86_64 simulator |
+| `libmod_spatialite-arm64-v8a.so`   | Android arm64-v8a                            |
+| `libmod_spatialite-armeabi-v7a.so` | Android armeabi-v7a                          |
+| `libmod_spatialite-x86.so`         | Android x86                                  |
+| `libmod_spatialite-x86_64.so`      | Android x86_64                               |
 
 Releases also carry the exact upstream source archives they were built from. The release notes list the input versions, the Xcode that built the iOS framework, and a `pin.json` block with each binary's sha256, the Android ones keyed by ABI.
 
@@ -18,7 +18,7 @@ Releases also carry the exact upstream source archives they were built from. The
 
 - **A SQLite that can load an extension.** The extension doesn't link SQLite; it calls the SQLite that loads it, through the function table SQLite hands it at init. Your app either loads the file (`sqlite3_load_extension`) or registers `sqlite3_modspatialite_init` itself. Android's built-in `android.database.sqlite` can't load extensions, so Android apps need a bundled SQLite such as [op-sqlite](https://github.com/OP-Engineering/op-sqlite) or [sqlite-android](https://github.com/requery/sqlite-android).
 - **A reasonably recent SQLite.** The extension is built against the SQLite 3.53.4 headers. A host SQLite much older than that may lack functions the extension calls.
-- **iOS 18.0 or later on arm64; Android API 31 or later.** There is no x86_64 iOS build, so the iOS simulator on Intel Macs isn't supported. Android has a build for each of its four ABIs.
+- **iOS 18.0 or later; Android API 31 or later.** Devices run arm64, and the simulator build covers arm64 and x86_64, so it runs on Intel Macs and links into builds for every simulator architecture. Android has a build for each of its four ABIs.
 - **No PROJ.** SpatiaLite is built without PROJ, RTTOPO, libxml2 or FreeXL (and without iconv on iOS), so the functions that need them (coordinate reprojection among them) aren't available.
 - **WGS84 coordinate systems only.** The full EPSG dataset is left out, so a new database's `spatial_ref_sys` holds the 129 WGS84 definitions (4326 and the UTM zones). Creating spatial metadata with any other SRID fails.
 

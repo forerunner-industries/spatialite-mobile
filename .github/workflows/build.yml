@@ -165,7 +165,7 @@ jobs:
           {
             echo "SpatiaLite $(jq -r .spatialiteVersion "$inputs") with GEOS, as a SQLite loadable extension. Built from commit $GITHUB_SHA."
             echo
-            echo "- iOS: \`$IOS_ARTIFACT\`, arm64 device and arm64 simulator, iOS $(jq -r .iosDeploymentTarget "$inputs") and later, built with $XCODE"
+            echo "- iOS: \`$IOS_ARTIFACT\`, arm64 device, arm64 and x86_64 simulator, iOS $(jq -r .iosDeploymentTarget "$inputs") and later, built with $XCODE"
             echo "- Android: \`libmod_spatialite-<abi>.so\` for $(jq -r '.androidAbis | join(", ")' "$inputs"), API $(jq -r .androidApiLevel "$inputs") and later, NDK $(jq -r .androidNdk.version "$inputs")"
             echo "- Sources: $(jq -r '[.sources[].file | "`" + . + "`"] | join(", ")' "$inputs")"
             echo
