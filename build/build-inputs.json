@@ -88,6 +88,25 @@
       "patches": [
         "android-localcharset.patch"
       ]
+    },
+    "linux": {
+      "name": "Linux",
+      "notes": "glibc {glibc} and later; install it as `mod_spatialite.so`",
+      "pin": "linuxSha256",
+      "pinByTarget": true,
+      "file": "libmod_spatialite-linux-{target}.so",
+      "image": "cgr.dev/chainguard/wolfi-base@sha256:349d1adbd25aa286f696c7b98fecf82e61949dffb6bc10f408958125ef678464",
+      "glibc": "2.44",
+      "targets": {
+        "x86_64": {
+          "runner": "ubuntu-24.04",
+          "dockerPlatform": "linux/amd64"
+        },
+        "aarch64": {
+          "runner": "ubuntu-24.04-arm",
+          "dockerPlatform": "linux/arm64"
+        }
+      }
     }
   },
   "sources": {
@@ -110,6 +129,14 @@
       "file": "autoconf-2.73.tar.gz",
       "url": "https://ftp.gnu.org/gnu/autoconf/autoconf-2.73.tar.gz",
       "sha256": "259ddfa3bddc799cfb81489cc0f17dfdf1bd6d1505dda53c0f45ff60d6a4f9a7"
+    },
+    "zlib": {
+      "file": "zlib-1.4.tar.gz",
+      "url": "https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.gz",
+      "sha256": "02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584",
+      "platforms": [
+        "linux"
+      ]
     }
   }
 }
