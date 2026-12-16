@@ -153,8 +153,9 @@ check_exports() {
   [[ "$exports" == "$ENTRY_POINT" ]] || fail "must export only $ENTRY_POINT, and exports $(tr '\n' ' ' <<< "$exports")"
 }
 # The version script or exported-symbol list hides every other symbol, so look for a linked-in SQLite before stripping.
+# Each check greps captured output: with pipefail, grep -q exiting at its first match can fail the producer, so a piped check would pass.
 check_no_sqlite() {
-  if defined_symbols | grep -qx sqlite3_open_v2 || imported_symbols | grep -q '^sqlite3_' || needed_libraries | grep -q sqlite; then
+  if grep -qx sqlite3_open_v2 <<< "$(defined_symbols)" || grep -q '^sqlite3_' <<< "$(imported_symbols)" || grep -q sqlite <<< "$(needed_libraries)"; then
     fail "carries or links its own SQLite; it must use the host's"
   fi
 }
@@ -174,7 +175,7 @@ needed_libraries() { "$READELF" -d "$SO" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p
 # shellcheck disable=SC2034 # read by the ELF platforms
 ELF_CHECKS=(check_static_geos check_stack)
 check_static_geos() {
-  if imported_symbols | grep -qiE 'geos|^_Z'; then
+  if grep -qiE 'geos|^_Z' <<< "$(imported_symbols)"; then
     fail "imports GEOS or C++ symbols; both must be linked in statically"
   fi
 }

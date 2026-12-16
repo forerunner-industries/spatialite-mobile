@@ -55,7 +55,7 @@ brew install cmake
 ```
 
 - **iOS** needs macOS with Xcode.
-- **Android** uses the NDK in `ANDROID_NDK_HOME`, which must be 27.1.12297006 (r27b); Android Studio installs it under `~/Library/Android/sdk/ndk/27.1.12297006`. Without `ANDROID_NDK_HOME`, the script downloads that NDK into `sources/` once.
+- **Android** uses the NDK in `ANDROID_NDK_HOME`, which must be 27.1.12297006 (r27b); Android Studio installs it under `~/Library/Android/sdk/ndk/27.1.12297006`. On Linux, when `ANDROID_NDK_HOME` doesn't hold that NDK, the script downloads it into `sources/` once.
 
 `build.sh` downloads the upstream sources into `sources/`, checks their sha256s, and runs the platform's script in `build/` for each of the platform's targets. The scripts share `build/common.sh`, which logs each phase's start, finish and a progress line a minute, and checks each binary before finishing: it must export only `sqlite3_modspatialite_init` and must not carry or link its own SQLite. A platform adds its own checks, such as Android's 16 KB page alignment.
 
