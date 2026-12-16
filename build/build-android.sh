@@ -58,7 +58,7 @@ check_16k_pages() {
     fail "has LOAD segments that aren't aligned for 16 KB pages"
   fi
 }
-CHECKS+=(check_16k_pages)
+CHECKS+=("${ELF_CHECKS[@]}" check_16k_pages)
 run_checks
 record_toolchain "$FILE" "NDK $NDK_VERSION"
 rm -rf "$WORK"

@@ -20,6 +20,7 @@ unpack_sources "$SOURCES"
 
 # Mach-O implementations of the checks' symbol lookups.
 exported_symbols() { nm -gU "$SO" | awk '{print $3}' | sed 's/^_//'; }
+imported_symbols() { nm -u "$SO" | sed 's/^_//'; }
 defined_symbols() { nm -U "$UNSTRIPPED" | awk '{print $3}' | sed 's/^_//'; }
 needed_libraries() { otool -L "$SO" | tail -n +2 | awk '{print $1}'; }
 

@@ -36,8 +36,9 @@ free_mb() {
 }
 
 # GEOS's C++ needs about 1 GB a compiler process.
+CPUS=$(getconf _NPROCESSORS_ONLN 2> /dev/null || nproc)
 JOBS=$(($(free_mb) / 1024))
-JOBS=$((JOBS < 1 ? 1 : JOBS > $(getconf _NPROCESSORS_ONLN) ? $(getconf _NPROCESSORS_ONLN) : JOBS))
+JOBS=$((JOBS < 1 ? 1 : JOBS > CPUS ? CPUS : JOBS))
 
 # Runs "$@" with its output in $WORK/$PHASE_DIR/$2.log, and logs its start, its finish and a line a minute while it runs.
 # A script building several slices at once sets PHASE_DIR to the slice's name in each.
@@ -143,8 +144,8 @@ fail() {
   exit 1
 }
 
-# Every output must pass these. A platform script sets SO (the finished binary) and UNSTRIPPED, defines exported_symbols, defined_symbols
-# (of UNSTRIPPED) and needed_libraries, and appends its own checks.
+# Every output must pass these. A platform script sets SO (the finished binary) and UNSTRIPPED, defines exported_symbols, imported_symbols,
+# defined_symbols (of UNSTRIPPED) and needed_libraries, and appends its own checks: ELF_CHECKS for an ELF library, or others.
 CHECKS=(check_exports check_no_sqlite)
 check_exports() {
   local exports
@@ -153,7 +154,7 @@ check_exports() {
 }
 # The version script or exported-symbol list hides every other symbol, so look for a linked-in SQLite before stripping.
 check_no_sqlite() {
-  if defined_symbols | grep -qx sqlite3_open_v2 || needed_libraries | grep -q sqlite; then
+  if defined_symbols | grep -qx sqlite3_open_v2 || imported_symbols | grep -q '^sqlite3_' || needed_libraries | grep -q sqlite; then
     fail "carries or links its own SQLite; it must use the host's"
   fi
 }
@@ -165,8 +166,23 @@ run_checks() {
 
 # ELF implementations, with NM and READELF set to the platform's tools.
 exported_symbols() { "$NM" -D --defined-only "$SO" | awk '{print $NF}'; }
+# Strong imports only: a static C++ runtime leaves weak, unresolved references to optional hooks.
+imported_symbols() { "$NM" -D --undefined-only "$SO" | awk '$1 == "U" {print $NF}'; }
 defined_symbols() { "$NM" --defined-only "$UNSTRIPPED" | awk '{print $NF}'; }
 needed_libraries() { "$READELF" -d "$SO" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'; }
+
+# shellcheck disable=SC2034 # read by the ELF platforms
+ELF_CHECKS=(check_static_geos check_stack)
+check_static_geos() {
+  if imported_symbols | grep -qiE 'geos|^_Z'; then
+    fail "imports GEOS or C++ symbols; both must be linked in statically"
+  fi
+}
+check_stack() {
+  local flags
+  flags=$("$READELF" -lW "$SO" | awk '$1 == "GNU_STACK" {print $(NF - 1)}')
+  [[ "$flags" == RW ]] || fail "asks for an executable stack ($flags)"
+}
 
 # Records the toolchain that built $OUT/$1, for the release notes.
 record_toolchain() { echo "$2" > "$OUT/$1.toolchain"; }
