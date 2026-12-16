@@ -63,7 +63,7 @@ run_phase "build SpatiaLite" spatialite-build make -j "$JOBS"
 cp src/.libs/mod_spatialite.so "$UNSTRIPPED"
 strip --strip-unneeded -o "$SO" "$UNSTRIPPED"
 check_glibc_only() {
-  if needed_libraries | grep -qvE '^(libc|libm|ld-linux-[a-z0-9-]+)\.so\.[0-9]+$'; then
+  if grep -qvE '^(libc|libm|ld-linux-[a-z0-9-]+)\.so\.[0-9]+$' <<< "$(needed_libraries)"; then
     fail "needs libraries beyond glibc: $(needed_libraries | tr '\n' ' ')"
   fi
 }
