@@ -55,26 +55,28 @@ brew install cmake
 ```
 
 - **iOS** needs macOS with Xcode.
-- **Android** needs `ANDROID_NDK_HOME` set to NDK 27.1.12297006 (r27b). Android Studio installs it under `~/Library/Android/sdk/ndk/27.1.12297006`.
+- **Android** uses the NDK in `ANDROID_NDK_HOME`, which must be 27.1.12297006 (r27b); Android Studio installs it under `~/Library/Android/sdk/ndk/27.1.12297006`. Without `ANDROID_NDK_HOME`, the script downloads that NDK into `sources/` once.
 
-`build.sh` downloads the upstream sources into `sources/`, checks their sha256s, and runs the platform's script in `build/`. Each script checks its output before finishing: the binary must export `sqlite3_modspatialite_init` and must not carry or link its own SQLite, and the Android library must be aligned for 16 KB pages.
+`build.sh` downloads the upstream sources into `sources/`, checks their sha256s, and runs the platform's script in `build/` for each of the platform's targets. The scripts share `build/common.sh`, which logs each phase's start, finish and a progress line a minute, and checks each binary before finishing: it must export only `sqlite3_modspatialite_init` and must not carry or link its own SQLite. A platform adds its own checks, such as Android's 16 KB page alignment.
 
 ## How a release is published
 
-The **Build and publish** workflow runs on every PR and every push to `main`. It builds each Android ABI in its own job:
+The **Build and publish** workflow runs on every PR and every push to `main`. It builds each target in `build/build-inputs.json` in its own job, on the target's runner, and the `build` job passes once they all have:
 
-- **On a PR** that changes `build/`, `build.sh` or the workflow, it builds both platforms without publishing. Draft PRs skip the build until they're marked ready for review. Download the binaries from the run's artifacts to try them.
-- **On `main`**, it works out the version key, and if no release has that tag yet, it builds both platforms and publishes them.
+- **On a PR** that changes `build/`, `build.sh` or the workflow, it builds every target without publishing. Draft PRs skip the build until they're marked ready for review. Download the binaries from the run's artifacts to try them.
+- **On `main`**, it works out the version key, and if no release has that tag yet, it builds every target and publishes them.
 
 The version key is the SpatiaLite version plus a hash of the files under `build/`, for example `5.1.0-a1b2c3d4e5f6`. That key is the release tag.
 
 ## Changing the build
 
-Every change under `build/` produces a new version key, and merging it publishes a new release. To change an input (a source version, the NDK, a deployment target, the Android ABIs), edit `build/build-inputs.json`, and update the sha256 to match the new file.
+Every change under `build/` produces a new version key, and merging it publishes a new release. To change an input (a source version, the NDK, a deployment target, a configure flag, a target or its runner), edit `build/build-inputs.json`, and update the sha256 to match the new file.
+
+`build-inputs.json` is the registry everything reads: the sources, the GEOS and SpatiaLite flags every platform shares, and under `platforms` each platform's inputs and its `targets`. A target's fields override its platform's, and each target is one CI job that builds one release file (`file`, with `{target}` filled in). The release notes and the `pin.json` come from it as well: each platform writes its sha256 under `pin`, keyed by target when `pinByTarget` is set. To add a platform, add it there and write `build/build-<platform>.sh`, which takes the sources folder, the output folder and a target.
 
 A published release can't be replaced: its tag is never reused, even after the release is deleted. To fix a bad release, merge the change under `build/` that fixes it, which publishes under a new key.
 
-The runner images (`macos-26`, `ubuntu-24.04` in `.github/workflows/build.yml`) sit outside `build/`, so changing them doesn't produce a new key. Upgrading Xcode or the Linux toolchain only shows up in a release once something under `build/` changes too.
+The runner images (`macos-26`, `ubuntu-24.04`) are in the registry, so changing one produces a new key. A runner image upgrading Xcode in place doesn't, so it only shows up in a release once something under `build/` changes too.
 
 ## License
 
