@@ -1,21 +1,19 @@
 #!/usr/bin/env bash
-# Usage: ./build.sh ios|android [out-dir] [android-abi]
+# Usage: ./build.sh <platform> [out-dir] [target], with the platforms and their targets in build/build-inputs.json
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=build/common.sh
+source "$ROOT/build/common.sh"
 PLATFORM="${1:-}"
 OUT="${2:-$ROOT/out}"
 
-if [[ "$PLATFORM" != ios && "$PLATFORM" != android ]]; then
-  echo "usage: ./build.sh ios|android [out-dir] [android-abi]" >&2
+if ! platforms | grep -qx -- "$PLATFORM"; then
+  echo "usage: ./build.sh $(platforms | paste -sd '|' -) [out-dir] [target]" >&2
   exit 1
 fi
 
 "$ROOT/build/fetch-sources.sh" "$ROOT/sources"
-if [[ "$PLATFORM" == ios ]]; then
-  "$ROOT/build/build-ios.sh" "$ROOT/sources" "$OUT"
-  exit
-fi
-for abi in ${3:-$(jq -r '.androidAbis[]' "$ROOT/build/build-inputs.json")}; do
-  "$ROOT/build/build-android.sh" "$ROOT/sources" "$OUT" "$abi"
+for target in ${3:-$(platform_targets "$PLATFORM")}; do
+  "$ROOT/build/build-$PLATFORM.sh" "$ROOT/sources" "$OUT" "$target"
 done

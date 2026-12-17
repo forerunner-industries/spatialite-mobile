@@ -3,85 +3,70 @@
 set -euo pipefail
 
 BUILD="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=build/common.sh
+source "$BUILD/common.sh"
 SOURCES="$(cd "$1" && pwd)"
 mkdir -p "$2" && OUT="$(cd "$2" && pwd)"
-INPUTS="$BUILD/build-inputs.json"
-ABI="${3:?pass an ABI: $(jq -r '.androidAbis | join(", ")' "$BUILD/build-inputs.json")}"
-case "$ABI" in
-  arm64-v8a) TARGET=aarch64-linux-android HOST=aarch64-linux-android ;;
-  armeabi-v7a) TARGET=armv7a-linux-androideabi HOST=arm-linux-androideabi ;;
-  x86) TARGET=i686-linux-android HOST=i686-linux-android ;;
-  x86_64) TARGET=x86_64-linux-android HOST=x86_64-linux-android ;;
-  *)
-    echo "unknown ABI $ABI" >&2
-    exit 1
-    ;;
-esac
-API=$(jq -r .androidApiLevel "$INPUTS")
-NDK="${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME to an NDK $(jq -r .androidNdk.version "$INPUTS")}"
-TC="$NDK/toolchains/llvm/prebuilt/$(uname -s | tr '[:upper:]' '[:lower:]')-x86_64/bin"
+PLATFORM=android
+TARGET="${3:?pass an ABI: $(platform_targets android | paste -sd ' ' -)}"
+TRIPLE=$(target_input .triple)
+API=$(target_input .apiLevel)
+NDK_VERSION=$(target_input .ndk.version)
 WORK="$(mktemp -d)"
 PREFIX="$WORK/prefix"
-PAGE_FLAGS="-Wl,-z,max-page-size=16384"
-JOBS=$(getconf _NPROCESSORS_ONLN)
+FILE=$(target_input .file)
+SO="$OUT/$FILE"
+UNSTRIPPED="$WORK/mod_spatialite.so"
+
+# Use ANDROID_NDK_HOME only when it holds the registry's NDK (CI runners set it to their own); otherwise fetch that NDK into the sources folder once.
+NDK="${ANDROID_NDK_HOME:-}"
+if [[ "$(sed -n 's/^Pkg.Revision *= *//p' "$NDK/source.properties" 2> /dev/null)" != "$NDK_VERSION" ]]; then
+  NDK="$SOURCES/android-ndk-$NDK_VERSION"
+fi
+if [[ ! -d "$NDK" && "$(uname -s)" != Linux ]]; then
+  echo "set ANDROID_NDK_HOME to NDK $NDK_VERSION; the registry's download is the Linux one" >&2
+  exit 1
+fi
+if [[ ! -d "$NDK" ]]; then
+  run_phase "download NDK $NDK_VERSION" ndk-download curl -fsSL "$(target_input .ndk.url)" -o "$WORK/ndk.zip"
+  echo "$(target_input .ndk.sha256)  $WORK/ndk.zip" | shasum -a 256 -c --quiet
+  run_phase "unpack NDK $NDK_VERSION" ndk-unpack unzip -q "$WORK/ndk.zip" -d "$WORK/ndk"
+  mv "$WORK"/ndk/android-ndk-* "$NDK"
+  rm -rf "$WORK/ndk.zip" "$WORK/ndk"
+fi
+TC="$NDK/toolchains/llvm/prebuilt/$(uname -s | tr '[:upper:]' '[:lower:]')-x86_64/bin"
+NM="$TC/llvm-nm"
+READELF="$TC/llvm-readelf"
+log "building $FILE with NDK $NDK_VERSION, $JOBS jobs"
 
 mkdir -p "$PREFIX/lib" "$PREFIX/include"
-cd "$WORK"
-tar xjf "$SOURCES/$(jq -r .sources.geos.file "$INPUTS")"
-tar xzf "$SOURCES/$(jq -r .sources.spatialite.file "$INPUTS")"
-tar xzf "$SOURCES/$(jq -r .sources.autoconf.file "$INPUTS")"
-unzip -q "$SOURCES/$(jq -r .sources.sqlite.file "$INPUTS")"
-
-cmake -S geos-* -B build-geos \
+unpack_sources "$SOURCES"
+build_geos "$PREFIX" \
   -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
-  -DANDROID_ABI="$ABI" -DANDROID_PLATFORM="android-$API" -DANDROID_STL=c++_static \
-  -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF \
-  -DBUILD_BENCHMARKS=OFF -DBUILD_DOCUMENTATION=OFF -DBUILD_GEOSOP=OFF \
-  -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_INSTALL_PREFIX="$PREFIX" > geos-config.log
-cmake --build build-geos -j "$JOBS" > geos-build.log
-cmake --install build-geos > /dev/null
-
-# configure links -lgeos_c alone, so make libgeos_c.a a linker script that also pulls GEOS C++, libc++ and liblog.
-printf "CREATE %s\nADDLIB %s\nADDLIB %s\nSAVE\nEND\n" \
-  "$PREFIX/lib/libgeos_all.a" "$PREFIX/lib/libgeos_c.a" "$PREFIX/lib/libgeos.a" | "$TC/llvm-ar" -M
-echo "INPUT($PREFIX/lib/libgeos_all.a -lc++_static -lc++abi -lm -llog)" > "$PREFIX/lib/libgeos_c.a"
+  -DANDROID_ABI="$TARGET" -DANDROID_PLATFORM="android-$API" -DANDROID_STL=c++_static
+link_geos_statically "$PREFIX" "$TC/llvm-ar" -lc++_static -lc++abi -lm -llog
 # bionic has pthreads in libc; libtool still asks for -lpthread.
 "$TC/llvm-ar" rcs "$PREFIX/lib/libpthread.a"
+add_sqlite "$PREFIX" "$TC/$TRIPLE$API-clang" "$TC/llvm-ar"
 
-# Headers only; mod_spatialite calls SQLite through the host's sqlite3_api table.
-cp sqlite-amalgamation-*/sqlite3.h sqlite-amalgamation-*/sqlite3ext.h "$PREFIX/include/"
-# configure's link probes need a real libsqlite3; mod_spatialite itself does not link it.
-"$TC/$TARGET$API-clang" -O0 -fPIC -c sqlite-amalgamation-*/sqlite3.c -o sqlite3.o
-"$TC/llvm-ar" rcs "$PREFIX/lib/libsqlite3.a" sqlite3.o
-
-cd libspatialite-*
-cp ../autoconf-*/build-aux/config.sub ../autoconf-*/build-aux/config.guess .
-patch -p1 < "$BUILD/patches/android-localcharset.patch"
-./configure --host="$HOST" \
-  CC="$TC/$TARGET$API-clang" CXX="$TC/$TARGET$API-clang++" \
+write_exports_map
+# lld refuses a version script naming a symbol its input lacks, which every configure probe does.
+configure_spatialite "$PREFIX" --host="$(target_input .host)" \
+  CC="$TC/$TRIPLE$API-clang" CXX="$TC/$TRIPLE$API-clang++" \
   AR="$TC/llvm-ar" RANLIB="$TC/llvm-ranlib" STRIP="$TC/llvm-strip" \
-  CFLAGS="-O2 -fPIC -I$PREFIX/include" CPPFLAGS="-I$PREFIX/include" LDFLAGS="-L$PREFIX/lib $PAGE_FLAGS" \
-  --with-geosconfig="$PREFIX/bin/geos-config" --enable-module-only \
-  --disable-epsg --disable-proj --disable-freexl --disable-libxml2 --disable-minizip --disable-rttopo --disable-gcp \
-  --disable-examples --disable-static --enable-shared > "$WORK/spatialite-config.log"
-make -j "$JOBS" > "$WORK/spatialite-build.log"
+  CFLAGS="-O2 -fPIC -I$PREFIX/include" CPPFLAGS="-I$PREFIX/include" \
+  LDFLAGS="-L$PREFIX/lib -Wl,-z,max-page-size=16384 -Wl,--version-script=$WORK/exports.map -Wl,--undefined-version"
+run_phase "build SpatiaLite" spatialite-build make -j "$JOBS"
 
-SO="$OUT/libmod_spatialite-$ABI.so"
-"$TC/llvm-strip" --strip-unneeded -o "$SO" src/.libs/mod_spatialite.so
-EXPORTS=$("$TC/llvm-nm" -D --defined-only "$SO")
-NEEDED=$("$TC/llvm-readelf" -d "$SO" | grep NEEDED)
-SEGMENTS=$("$TC/llvm-readelf" -lW "$SO")
-if ! grep -qw sqlite3_modspatialite_init <<< "$EXPORTS"; then
-  echo "$SO doesn't export sqlite3_modspatialite_init" >&2
-  exit 1
-fi
-if grep -qw sqlite3_open_v2 <<< "$EXPORTS" || grep -q sqlite <<< "$NEEDED"; then
-  echo "$SO carries or links its own SQLite; it must use the host's" >&2
-  exit 1
-fi
-if [[ -n "$(awk '$1 == "LOAD" && $NF != "0x4000"' <<< "$SEGMENTS")" ]]; then
-  echo "$SO has LOAD segments that aren't aligned for 16 KB pages" >&2
-  exit 1
-fi
+cp src/.libs/mod_spatialite.so "$UNSTRIPPED"
+"$TC/llvm-strip" --strip-unneeded -o "$SO" "$UNSTRIPPED"
+check_16k_pages() {
+  if [[ -n "$("$READELF" -lW "$SO" | awk '$1 == "LOAD" && $NF != "0x4000"')" ]]; then
+    fail "has LOAD segments that aren't aligned for 16 KB pages"
+  fi
+}
+CHECKS+=("${ELF_CHECKS[@]}" check_16k_pages)
+run_checks
+record_toolchain "$FILE" "NDK $NDK_VERSION"
 rm -rf "$WORK"
-echo "built $SO"
+log "built $SO"
