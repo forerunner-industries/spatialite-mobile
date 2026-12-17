@@ -185,6 +185,34 @@ check_stack() {
   [[ "$flags" == RW ]] || fail "asks for an executable stack ($flags)"
 }
 
+# Runs each case in build/smoke-tests.json through the function $1, which takes the case, the GeoJSONSeq input it writes as the
+# case's layer, and the GeoJSONSeq to write. The output's properties must match the case's expect, row by row: a value, a string
+# naming an environment variable ("$GEOS_VERSION"), {approx, within} or {startsWith}.
+run_smoke_tests() {
+  local runner="$1" count i smoke name dir actual
+  count=$(jq length "$(dirname "$INPUTS")/smoke-tests.json")
+  for ((i = 0; i < count; i++)); do
+    smoke=$(jq -c ".[$i]" "$(dirname "$INPUTS")/smoke-tests.json")
+    name=$(jq -r .name <<< "$smoke")
+    dir="$WORK/smoke/$i"
+    mkdir -p "$dir"
+    jq -c '.input[]' <<< "$smoke" > "$dir/$(jq -r .layer <<< "$smoke").geojsonl"
+    run_phase "smoke test: $name" "smoke/$i/run" "$runner" "$smoke" "$dir/$(jq -r .layer <<< "$smoke").geojsonl" "$dir/out.geojsonl"
+    actual=$(jq -sc 'map(.properties)' "$dir/out.geojsonl")
+    if ! jq -e --argjson actual "$actual" '
+      def resolve: if type == "string" and startswith("$") then $ENV[.[1:]] else . end;
+      def matches($want):
+        if ($want | type) != "object" then . == ($want | resolve)
+        elif $want | has("approx") then type == "number" and ((. - $want.approx) | fabs) <= $want.within
+        else type == "string" and startswith($want.startsWith | resolve) end;
+      (.expect | length) == ($actual | length)
+      and all(range(.expect | length) as $row | .expect[$row] | to_entries[] | . as $field | $actual[$row][$field.key] | matches($field.value); .)' \
+      <<< "$smoke" > /dev/null; then
+      fail "smoke test '$name' returned $actual, not $(jq -c .expect <<< "$smoke")"
+    fi
+  done
+}
+
 # Records the toolchain that built $OUT/$1, for the release notes.
 record_toolchain() { echo "$2" > "$OUT/$1.toolchain"; }
 

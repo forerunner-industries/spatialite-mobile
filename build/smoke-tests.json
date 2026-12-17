@@ -1,0 +1,33 @@
+[
+  {
+    "name": "contour measures",
+    "layer": "contour",
+    "input": [
+      {"type": "Feature", "properties": {"ele": 10}, "geometry": {"type": "LineString", "coordinates": [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]}},
+      {"type": "Feature", "properties": {"ele": 12}, "geometry": {"type": "LineString", "coordinates": [[0, 0], [5, 5]]}}
+    ],
+    "steps": [
+      ["sql", "--dialect", "SQLITE", "--sql", "SELECT ele, ST_NPoints(GEOMETRY) AS n, ST_IsClosed(GEOMETRY) AS closed, CASE WHEN ST_NPoints(GEOMETRY) >= 4 AND ST_IsClosed(GEOMETRY) THEN ST_Area(MakePolygon(GEOMETRY)) ELSE ST_Length(GEOMETRY) END AS m, spatialite_version() AS spatialite, geos_version() AS geos FROM contour"]
+    ],
+    "expect": [
+      {"ele": 10, "n": 5, "closed": 1, "m": {"approx": 1, "within": 0.001}, "spatialite": "$SPATIALITE_VERSION", "geos": {"startsWith": "$GEOS_VERSION"}},
+      {"ele": 12, "n": 2, "closed": 0, "m": {"approx": 7.0711, "within": 0.001}, "spatialite": "$SPATIALITE_VERSION", "geos": {"startsWith": "$GEOS_VERSION"}}
+    ]
+  },
+  {
+    "name": "SpatiaLite's GEOS beside the host's",
+    "layer": "contour",
+    "input": [
+      {"type": "Feature", "properties": {"ele": 10}, "geometry": {"type": "LineString", "coordinates": [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]}}
+    ],
+    "steps": [
+      ["sql", "--dialect", "SQLITE", "--output-layer", "contour", "--sql", "SELECT ele, MakePolygon(GEOMETRY) AS GEOMETRY FROM contour WHERE ST_IsClosed(GEOMETRY)"],
+      ["make-valid"],
+      ["buffer", "--distance", "1"],
+      ["sql", "--dialect", "SQLITE", "--sql", "SELECT ele, ST_Area(GEOMETRY) AS area FROM contour"]
+    ],
+    "expect": [
+      {"ele": 10, "area": {"approx": 8.12, "within": 0.03}}
+    ]
+  }
+]
