@@ -23,6 +23,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       targets: ${{ steps.version.outputs.targets }}
+      platforms: ${{ steps.version.outputs.platforms }}
       build: ${{ steps.decide.outputs.build }}
       publish: ${{ steps.decide.outputs.publish }}
     steps:
@@ -36,6 +37,7 @@ jobs:
           {
             echo "version=$(build/version-key.sh)"
             echo "targets=$(ci_targets)"
+            echo "platforms=$(platforms | jq -Rnc '[inputs]')"
           } >> "$GITHUB_OUTPUT"
       - name: Decide whether to build and publish
         id: decide
@@ -92,20 +94,39 @@ jobs:
             ${{ runner.temp }}/out/${{ matrix.file }}.toolchain
           if-no-files-found: error
 
-  build:
+  platform:
+    name: ${{ matrix.platform }}
     needs: [prepare, build-target]
-    if: always() && needs.prepare.outputs.build == 'true'
+    if: always() && needs.prepare.result == 'success'
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    strategy:
+      matrix:
+        platform: ${{ fromJSON(needs.prepare.outputs.platforms) }}
     steps:
-      - name: Check every target built
+      - name: Check every target of the platform built
         env:
-          RESULT: ${{ needs.build-target.result }}
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ needs.prepare.outputs.build }}
+          PLATFORM: ${{ matrix.platform }}
+          TARGETS: ${{ needs.prepare.outputs.targets }}
         run: |
-          echo "build-target: $RESULT"
-          [[ "$RESULT" == success ]]
+          if [[ "$BUILD" != true ]]; then
+            echo "Nothing to build"
+            exit 0
+          fi
+          expected=$(jq -r --arg p "$PLATFORM" '.[] | select(.platform == $p) | "\(.platform) (\(.target))"' <<< "$TARGETS" | sort)
+          succeeded=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[] | select(.conclusion == "success") | .name' | sort)
+          missing=$(comm -23 <(echo "$expected") <(echo "$succeeded"))
+          echo "$expected"
+          if [[ -n "$missing" ]]; then
+            echo "::error::Not built: ${missing//$'\n'/, }"
+            exit 1
+          fi
 
   publish:
-    needs: [prepare, build]
+    needs: [prepare, platform]
     if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     permissions:

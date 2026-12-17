@@ -61,7 +61,7 @@ brew install cmake
 
 ## How a release is published
 
-The **Build and publish** workflow runs on every PR and every push to `main`. It builds each target in `build/build-inputs.json` in its own job, on the target's runner, and the `build` job passes once they all have:
+The **Build and publish** workflow runs on every PR and every push to `main`. It builds each target in `build/build-inputs.json` in its own job, on the target's runner. Each platform has a check named after it, such as `android`, that passes once all its targets have:
 
 - **On a PR** that changes `build/`, `build.sh` or the workflow, it builds every target without publishing. Draft PRs skip the build until they're marked ready for review. Download the binaries from the run's artifacts to try them.
 - **On `main`**, it works out the version key, and if no release has that tag yet, it builds every target and publishes them.
